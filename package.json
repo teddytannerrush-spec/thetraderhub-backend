@@ -11,6 +11,7 @@
     "dotenv": "^16.6.1",
     "express": "^4.22.2",
     "finnhub": "^2.0.14",
+    "firebase-admin": "^14.2.0",
     "node-cron": "^3.0.3",
     "socket.io": "^4.8.3",
     "twitter-api-v2": "^1.29.0"
