@@ -5,3 +5,8 @@ node_modules/
 # Runtime state — committing these resurrects stale data on every deploy
 charts_db.json
 data/economic_calendar.json
+
+# Firebase service account credentials — master key to the whole project
+*serviceAccount*.json
+firebase-adminsdk*.json
+*-firebase-adminsdk-*.json
