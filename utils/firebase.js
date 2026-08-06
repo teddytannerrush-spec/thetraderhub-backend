@@ -12,6 +12,7 @@ const { getFirestore } = require('firebase-admin/firestore');
 const { getAuth: getAdminAuth } = require('firebase-admin/auth');
 
 let app = null;
+let db = null;
 let initError = null;
 
 function init() {
@@ -27,6 +28,10 @@ function init() {
     const serviceAccount = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
     // Guard against double-init when this module is required from several places.
     app = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) });
+    db = getFirestore(app);
+    // Normalised trades can carry undefined fields when a broker omits a value.
+    // Without this, a single undefined property rejects the whole write.
+    db.settings({ ignoreUndefinedProperties: true });
     console.log(`[Firebase] Initialised for project "${serviceAccount.project_id}".`);
   } catch (err) {
     initError = err.message;
@@ -47,8 +52,8 @@ function getInitError() {
 }
 
 function getDb() {
-  if (!app) throw new Error(`Firestore unavailable: ${initError}`);
-  return getFirestore(app);
+  if (!db) throw new Error(`Firestore unavailable: ${initError}`);
+  return db;
 }
 
 function getAuth() {
