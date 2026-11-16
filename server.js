@@ -10,7 +10,9 @@ const brokerRoutes = require('./routes/broker');
 const chartsRoutes = require('./routes/charts');
 const socialRoutes = require('./routes/social');
 const calendarRoutes = require('./routes/calendar');
-const syncJob = require('./jobs/sync');
+const { createMt5Router } = require('./routes/mt5');
+const mt5Store = require('./utils/mt5Store');
+const { requireAuth } = require('./middleware/auth');
 const firebase = require('./utils/firebase');
 
 const http = require('http');
@@ -32,13 +34,18 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || [
   'http://localhost:8080',
   'http://127.0.0.1:8080',
   'http://localhost:5000',
-  'http://127.0.0.1:5000'
+  'http://127.0.0.1:5000',
+  'http://localhost:5055',
+  'http://127.0.0.1:5055'
 ].join(',')).split(',').map(o => o.trim()).filter(Boolean);
 
 // Requests with no Origin header (curl, server-to-server, health checks) are
 // allowed: CORS only constrains browsers, and those callers still need a token.
+// Firebase preview channels (thetraderhub--<channel>-<id>.web.app) can only be
+// created by whoever controls this Firebase project, so they are safe to allow.
+const PREVIEW_ORIGIN = /^https:\/\/thetraderhub--[a-z0-9-]+\.web\.app$/;
 function corsOrigin(origin, callback) {
-  if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+  if (!origin || ALLOWED_ORIGINS.includes(origin) || PREVIEW_ORIGIN.test(origin)) return callback(null, true);
   console.warn(`[CORS] Blocked request from disallowed origin: ${origin}`);
   return callback(new Error('Origin not allowed by CORS'));
 }
@@ -63,6 +70,7 @@ app.use('/api/broker', brokerRoutes);
 app.use('/api/charts', chartsRoutes);
 app.use('/api/social', socialRoutes);
 app.use('/api/economic-calendar', calendarRoutes);
+app.use('/api/mt5', createMt5Router({ store: mt5Store.firestore(), requireAuth }));
 
 // Health check endpoint for sanity monitoring
 app.get('/health', (req, res) => {
@@ -83,8 +91,9 @@ app.use((err, req, res, next) => {
   return next(err);
 });
 
-// Start node-cron scheduled syncing
-syncJob.startSyncJob();
+// The old scheduled broker "sync" is gone. It decrypted stored broker passwords and
+// wrote canned sample trades as if they were real. Trades now arrive from the MT5
+// add-on through /api/mt5/ingest, so there is nothing to poll.
 
 // Initialize social module with socket.io support
 if (typeof socialRoutes.initSocial === 'function') {
