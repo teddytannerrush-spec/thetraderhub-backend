@@ -1,6 +1,6 @@
-/* collect.js — builds the US news list from the people who publish it. Free, no keys, no accounts. No fetching in here: refresh.js does that. */
+/* collect.js — builds the news list from the people who publish it: the US here, the UK and euro area in europe.js. Free, no keys, no accounts. No fetching in here: refresh.js does that. */
 'use strict';
-const R = require('./read.js'), D = require('./dates.js');
+const R = require('./read.js'), D = require('./dates.js'), EU = require('./europe.js');
 const HOUR = 36e5, DAY = 864e5;
 const SERIES = { cpi: 'CUSR0000SA0', core: 'CUSR0000SA0L1E', cpiY: 'CUUR0000SA0', coreY: 'CUUR0000SA0L1E', jobs: 'CES0000000001', rate: 'LNS14000000', pay: 'CES0500000003', ppi: 'WPSFD4', jolts: 'JTS000000000000000JOL' };
 const LINK = { cpi: 'https://www.bls.gov/news.release/cpi.nr0.htm', jobs: 'https://www.bls.gov/news.release/empsit.nr0.htm', ppi: 'https://www.bls.gov/news.release/ppi.nr0.htm', jolts: 'https://www.bls.gov/news.release/jolts.nr0.htm', eci: 'https://www.bls.gov/news.release/eci.nr0.htm', imports: 'https://www.bls.gov/news.release/ximpim.nr0.htm', census: 'https://www.census.gov/economic-indicators/', bea: 'https://www.bea.gov/news/current-releases', fomc: 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm', fedCal: 'https://www.federalreserve.gov/newsevents/calendar.htm', industry: 'https://www.federalreserve.gov/releases/g17/current/', credit: 'https://www.federalreserve.gov/releases/g19/current/', claims: 'https://www.dol.gov/ui/data.pdf', oil: 'https://www.eia.gov/petroleum/supply/weekly/', gas: 'https://ir.eia.gov/ngs/ngs.html', houses: 'https://www.fhfa.gov/data/hpi', ism: 'https://www.ismworld.org/supply-management-news-and-reports/reports/ism-pmi-reports/', adp: 'https://adpemploymentreport.com/', michigan: 'https://www.sca.isr.umich.edu/', confidence: 'https://www.conference-board.org/topics/consumer-confidence' };
@@ -21,6 +21,7 @@ const READ = {
   fed: t => R.fedEvents(JSON.parse(t.replace(/^\uFEFF/, ''))),
   michigan: t => must(R.nextMichigan(t), x => x > 0, 'no next date'),
   confidence: (t, now) => must(R.nextConfidence(t, now), x => x > 0, 'no next date'),
+  ...EU.READ,
 };
 /* Reading a page is slow and its text rarely changes, so remember the last answer for each source. */
 for (const k of Object.keys(READ)) { const read = READ[k]; let was = null; READ[k] = (t, now) => { const day = k === 'fomc' || k === 'confidence' ? new Date(now).toISOString().slice(0, 10) : ''; if (!was || was.t !== t || was.day !== day) was = { t, day, v: read(t, now) }; return was.v; }; }
@@ -28,7 +29,7 @@ const once = f => { const m = new Map(); return (t, x) => { const h = m.get(t); 
 
 /* raw = the last good copy of each source. links = which page each follow-up copy came from. days = dates seen for the two surveys. late = sources that keep failing. */
 function build({ raw: got, links = {}, days = {}, late = [] }, now = Date.now()) {
-  const list = [], missing = [...late], put = (t, lvl, name, by, link, o = {}) => list.push({ t, lvl, name, by, link, per: null, actual: null, was: null, sure: true, ...o });
+  const list = [], missing = [...late], put = (t, lvl, name, by, link, o = {}) => list.push({ t, lvl, name, by, link, cur: 'USD', per: null, actual: null, was: null, sure: true, ...o });
   const part = (name, f, spare) => { try { return f(); } catch (e) { missing.push(name); return spare; } };
   const months = (key, f) => Object.entries(D.BY_MONTH).forEach(([y, m]) => m[key].forEach((d, i) => { if (d) f(`${y}-${String(i + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`, `${y}-${String(i + 1).padStart(2, '0')}`); }));
   const BLS = 'Bureau of Labor Statistics';
@@ -123,10 +124,11 @@ function build({ raw: got, links = {}, days = {}, late = [] }, now = Date.now())
     if (wd === 3) { const m = D.OIL_MOVED[d]; put(R.newYork(m || d, m ? '12:00' : '10:30'), 1, 'Crude Oil Inventories', 'Energy Information Administration', LINK.oil); }
     if (wd === 4) { const m = D.GAS_MOVED[d]; put(R.newYork(m || d, m ? '12:00' : '10:30'), 1, 'Natural Gas Storage', 'Energy Information Administration', LINK.gas); put(R.newYork(D.CLAIMS_MOVED[d] || (shut.has(d) ? before : d), '08:30'), 2, 'Unemployment Claims', 'Department of Labor', LINK.claims, { sure: false }); }
   }
+  EU.add({ raw: got, links, now, put, part, missing, read: READ });
   const stamp = t => new Date(t).toISOString().slice(0, 19).replace('T', ' '), LV = ['none', 'low', 'medium', 'high'], lo = now - 8 * DAY, hi = now + 42 * DAY;
-  const rows = list.filter(e => e.t >= lo && e.t <= hi).map(e => ({ time: stamp(e.t), country: 'USD', currency: 'USD', impact: LV[e.lvl], event: e.name, actual: e.actual, estimate: null, previous: e.was, unit: '', covers: e.per ? R.periodName(e.per) : null, by: e.by, link: e.link, sure: e.sure, words: !!e.words, about: e.about || null, from: e.from || null }));
-  D.HOLIDAYS.map(d => R.newYork(d, '12:00')).filter(t => t >= lo && t <= hi).forEach(t => rows.push({ time: stamp(t), country: 'USD', currency: 'USD', impact: 'none', event: 'Bank Holiday', actual: null, estimate: null, previous: null, unit: '' }));
+  const rows = list.filter(e => e.t >= lo && e.t <= hi).map(e => ({ time: stamp(e.t), country: e.cur, currency: e.cur, impact: LV[e.lvl], event: e.name, actual: e.actual, estimate: null, previous: e.was, unit: '', covers: e.cover || (e.per ? R.periodName(e.per) : null), by: e.by, link: e.link, sure: e.sure, words: !!e.words, about: e.about || null, from: e.from || null }));
+  [['USD', D.HOLIDAYS, 'America/New_York'], ['GBP', D.HOLIDAYS_UK, EU.LONDON], ['EUR', D.HOLIDAYS_EURO, EU.FRANKFURT]].forEach(([cur, days, zone]) => days.map(d => R.clock(zone, d, '12:00')).filter(t => t >= lo && t <= hi).forEach(t => rows.push({ time: stamp(t), country: cur, currency: cur, impact: 'none', event: 'Bank Holiday', actual: null, estimate: null, previous: null, unit: '' })));
   rows.sort((x, y) => x.time < y.time ? -1 : x.time > y.time ? 1 : 0);
-  return { live: true, source: 'official', covers: ['USD'], fetchedAt: new Date(now).toISOString(), datesRead: D.READ, missing: [...new Set(missing)], economicCalendar: rows };
+  return { live: true, source: 'official', covers: ['USD', 'GBP', 'EUR'], fetchedAt: new Date(now).toISOString(), datesRead: D.READ, missing: [...new Set(missing)], economicCalendar: rows };
 }
 module.exports = { build, READ, SERIES };

@@ -3,7 +3,7 @@ const a = require('assert'), fs = require('fs'), path = require('path'), zlib = 
 const SAVED = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, 'news-samples.json.gz')))), S = SAVED.raw, build = (raw, now) => make({ ...SAVED, raw }, now);
 const MIN = 60e3, HOUR = 36e5; let n = 0; const ok = (name, f) => { f(); n++; console.log('ok  ' + name); };
 const NOW = Date.parse('2026-12-28T10:30:00Z'), at = s => Date.parse(s), all = build(S, NOW), rows = all.economicCalendar;
-const row = (name, day, list = rows) => list.find(e => e.event === name && e.time.startsWith(day));
+const row = (name, day, list = rows, cur = 'USD') => list.find(e => e.currency === cur && e.event === name && e.time.startsWith(day));
 /* The same sources as they would look after the December jobs report: 100 (thousand) more jobs, 4.2%. */
 const later = f => { const j = JSON.parse(S.bls); j.Results.series.forEach(s => { const v = f[s.seriesID]; if (v) s.data.unshift({ year: '2026', period: 'M12', value: v, footnotes: [{}] }); }); return { ...S, bls: JSON.stringify(j) }; };
 
@@ -36,18 +36,78 @@ ok('dates copied by hand agree with the other official timetables', () => {
   const fed = R.fedEvents(JSON.parse(S.fed.replace(/^\uFEFF/, ''))), set = (re, y) => fed.filter(e => re.test(e.title)).map(e => new Date(e.t).toISOString().slice(0, 10)).filter(d => d.startsWith(y)).sort(), mine = k => D.BY_MONTH[2027][k].map((d, i) => `2027-${String(i + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
   const ip = set(/G\.17/, '2027'), cc = set(/G\.19/, '2027'); a.ok(ip.length >= 10 && ip.every(d => mine('industry').includes(d)), 'factory output'); a.ok(cc.length >= 10 && cc.every(d => mine('credit').includes(d)), 'credit');
 });
-ok('no date falls on a weekend or a bank holiday', () => { const h = new Set(D.HOLIDAYS), days = [...Object.values(D.DAYS).flat(), ...Object.values(D.OIL_MOVED), ...Object.values(D.GAS_MOVED)]; Object.values(D.BY_MONTH[2027]).forEach(m => { a.equal(m.length, 12); m.forEach((d, i) => d && days.push(`2027-${String(i + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`)); }); days.forEach(d => a.ok(![0, 6].includes(new Date(d + 'T12:00:00Z').getUTCDay()) && !h.has(d), d)); });
-ok('no event is listed twice, and every one names its publisher', () => { const k = rows.map(e => e.time + e.event); a.equal(new Set(k).size, k.length); a.ok(rows.filter(e => e.impact !== 'none').every(e => e.by && /^https:\/\//.test(e.link))); });
+ok('no date falls on a weekend or a bank holiday', () => { const h = new Set(D.HOLIDAYS), GERMAN = ['ifo', 'zew', 'deCpi', 'deGdp', 'deOrders', 'deMake'], days = [...Object.entries(D.DAYS).filter(([k]) => !GERMAN.includes(k)).flatMap(([, v]) => v), ...Object.values(D.OIL_MOVED), ...Object.values(D.GAS_MOVED)]; Object.values(D.BY_MONTH[2027]).forEach(m => { a.equal(m.length, 12); m.forEach((d, i) => d && days.push(`2027-${String(i + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`)); }); days.forEach(d => a.ok(![0, 6].includes(new Date(d + 'T12:00:00Z').getUTCDay()) && !h.has(d), d)); });
+ok('no event is listed twice, and every one names its publisher', () => { const k = rows.map(e => e.time + e.currency + e.event); a.equal(new Set(k).size, k.length); a.ok(rows.filter(e => e.impact !== 'none').every(e => e.by && /^https:\/\//.test(e.link))); });
 ok('one dead source is named, and the rest still works', () => { const x = build({ ...S, bls: null, censusRss: '<rss/>' }, NOW); a.ok(x.missing.includes('US jobs and price numbers')); a.ok(row('Non-Farm Employment Change', '2027-01-08', x.economicCalendar)); a.equal(row('Non-Farm Employment Change', '2027-01-08', x.economicCalendar).previous, null); a.ok(x.missing.includes('Census Bureau numbers'), 'an empty Census feed must be named'); const y = build({ ...S, fomc: null }, NOW); a.ok(y.missing.includes('Fed meeting dates')); });
 ok('a renamed Census report shouts instead of vanishing', () => a.ok(build({ ...S, census: S.census.replace(/Advance Monthly Sales for Retail/g, 'Shop Money') }, NOW).missing.includes('Census Bureau dates')));
 ok('the two surveys tell us their own next date', () => { a.equal(row('Consumer Sentiment (Michigan)', '2027-01-08').time, '2027-01-08 15:00:00'); a.equal(row('Consumer Confidence', '2027-01-26').time, '2027-01-26 15:00:00'); a.equal(rows.filter(e => /Michigan/.test(e.event)).length, 1); a.equal(R.nextConfidence('The next release is Tuesday, January 26th at 10 AM ET.', NOW), at('2027-01-26T15:00:00Z')); a.equal(R.nextConfidence('The next release is Monday, January 26th at 10 AM ET.', NOW), null, 'the weekday must fit'); });
 ok('hand-copied dates warn before they run out', () => { const m = d => build(S, at(d)).missing; a.ok(!m('2027-11-20T12:00:00Z').some(x => /dates for/.test(x))); a.ok(m('2027-12-05T12:00:00Z').includes('US jobs and price dates for 2028')); a.ok(m('2027-12-05T12:00:00Z').includes('ISM dates')); });
 
+/* ---------- UK and euro area ---------- */
+const E = require('../calendar/europe.js'), gb = (n, d, l) => row(n, d, l, 'GBP'), eu = (n, d, l) => row(n, d, l, 'EUR'), HTML = s => '<html><body><p>' + s + '</p></body></html>';
+const plus = (k, date, value, releaseDate) => { const j = JSON.parse(S[k]); (/Q/.test(date) ? j.quarters : j.months).push({ date, value, label: date }); j.description.releaseDate = releaseDate + 'T00:00:00.000Z'; return JSON.stringify(j); };
+const esPlus = (k, per, vals, updated) => { const j = JSON.parse(S[k]), old = j.dimension.time.category.index, n = Object.keys(old).length, v = {}; vals.forEach((x, i) => { for (let q = 0; q < n; q++) if (j.value[i * n + q] != null) v[i * (n + 1) + q] = j.value[i * n + q]; v[i * (n + 1) + n] = x; }); old[per] = n; j.size[j.size.length - 1] = n + 1; j.value = v; j.updated = updated; return JSON.stringify(j); };
+ok('UK numbers match the printed reports, read by eye on 28 Dec 2026', () => {
+  const v = (k, p) => E.READ[k](S[k]).v[p], p = '2026-11';
+  a.deepEqual([v('onsCpiY', p), v('onsCpiM', p), v('onsCore', p), v('onsServ', p)], [3.6, -0.3, 2.8, 3.7]); a.deepEqual([v('onsGdpM', '2026-10'), v('onsMake', '2026-10'), v('onsShops', p), v('onsShops', '2026-10')], [0, 0.3, 0.3, 0.6]);
+  a.deepEqual([v('onsPay', '2026-10'), v('onsPayReg', '2026-10'), v('onsJobless', '2026-09')], [3.3, 3.4, 4.7]); a.equal(E.READ.onsJobless(S.onsJobless).label['2026-09'], '2026 AUG-OCT');
+  a.equal(gb('GDP q/q, final count', '2026-12-22').actual, '0.6%'); a.equal(gb('GDP q/q, final count', '2026-12-22').previous, '0.5%'); a.equal(gb('Public Sector Borrowing', '2026-12-22').actual, '8.7B'); a.equal(gb('Goods Trade Balance', '2027-01-15').previous, '-21.5B');
+});
+ok('euro area numbers match the Eurostat and ECB reports', () => {
+  const p = E.READ.esPrices(S.esPrices).v; a.deepEqual([p.TOTAL['2026-11'], p.TOTAL['2026-10'], p.TOT_X_NRG_FOOD['2026-11'], p.TOT_X_NRG_FOOD['2026-10']], [3.7, 4, 2.4, 2.6]);
+  a.deepEqual([eu('Goods Trade Balance', '2027-01-15'), eu('Industrial Production m/m', '2027-01-14'), eu('Retail Sales m/m', '2027-01-08'), eu('Unemployment Rate', '2027-01-07'), eu('GDP q/q, first count', '2027-01-29'), eu('Economic Sentiment', '2027-01-08')].map(e => e.previous), ['-18.3B', '0.2%', '0.4%', '6.6%', '0.4%', '95.8']);
+});
+ok('both rate decisions on 17 December: result, last time and link', () => {
+  const l = build(S, at('2026-12-18T10:00:00Z')).economicCalendar, b = gb('Official Bank Rate', '2026-12-17', l), e = eu('ECB Interest Rate', '2026-12-17', l);
+  a.deepEqual([b.time, b.actual, b.previous], ['2026-12-17 12:00:00', '4.00%', '4.00%']); a.match(b.link, /december-2026$/); a.deepEqual([e.time, e.actual, e.previous], ['2026-12-17 13:15:00', '2.75%', '2.50%']); a.match(e.link, /ecb\.mp261217/);
+  a.deepEqual([gb('Official Bank Rate', '2027-02-04').previous, eu('ECB Interest Rate', '2027-02-04').previous, eu('ECB Interest Rate', '2027-02-04').actual], ['4.00%', '2.75%', null]);
+});
+ok('rate wording: up, down and unchanged, and nothing if it is written another way', () => {
+  const e = w => E.ecbRate(HTML('the interest rates on the deposit facility, the main refinancing operations and the marginal lending facility will ' + w)); a.equal(e('be decreased to 2.50%, 2.65% and 2.90% respectively'), '2.50%'); a.equal(e('remain unchanged at 2.75%, 2.90% and 3.15% respectively'), '2.75%'); a.equal(e('be changed soon'), null); a.equal(e('be increased to 9.75%, 2.90% and 3.15%'), null);
+  const feed = t => E.boeRss('<rss>' + Array(5).fill('<item><title>Other news</title><link>https://www.bankofengland.co.uk/x</link><pubDate>Thu, 04 Feb 2027 09:00:00 Z</pubDate></item>').join('') + `<item><title>${t}</title><link>https://www.bankofengland.co.uk/y</link><pubDate>Thu, 04 Feb 2027 12:00:00 Z</pubDate></item></rss>`).map(x => x.rate);
+  a.deepEqual(feed('Bank Rate reduced to 3.75% - February 2027 Monetary Policy Summary and Minutes'), ['3.75%']); a.deepEqual(feed('Bank rate increased to 4% - November 2026'), ['4.00%']); a.deepEqual(feed('What is Bank Rate?'), []);
+});
+ok('every 2027 rate meeting is there, even one the ECB writes differently', () => {
+  a.deepEqual(E.ecbCal(S.ecbCal).filter(d => d < '2028'), ['2027-02-04', '2027-03-18', '2027-04-29', '2027-06-10', '2027-07-22', '2027-09-09', '2027-10-28', '2027-12-16']); a.deepEqual(E.boe(S.boe).days.map(x => x.day).filter(d => d < '2028'), ['2027-02-04', '2027-03-18', '2027-04-29', '2027-06-17', '2027-07-29', '2027-09-16', '2027-11-04', '2027-12-16']);
+  a.throws(() => E.ecbCal(S.ecbCal.replace('29/04/2027 Governing Council of the ECB: monetary policy meeting in Frankfurt (Day 2), followed by press conference', '29/04/2027 Something else')), /new way/);
+});
+ok('UK result: appears on the day with the right month, never early, never the old one', () => {
+  const t = at('2027-01-20T07:00:00Z'), got = { ...S, onsCpiY: plus('onsCpiY', '2026 DEC', '3.4', '2027-01-20') }, f = (g, now) => { const e = gb('CPI y/y', '2027-01-20', build(g, now).economicCalendar); return [e.actual, e.previous, e.covers]; };
+  a.deepEqual(f(got, t + MIN), ['3.4%', '3.6%', 'December 2026']); a.deepEqual(f(got, t - MIN), [null, '3.6%', 'December 2026']); a.deepEqual(f(S, t + MIN), [null, '3.6%', 'December 2026']);
+});
+ok('UK jobs: three months, filed by ONS under the middle one', () => {
+  const g = { ...S, onsJobless: plus('onsJobless', '2026 OCT', '4.8', '2027-01-19'), onsPay: plus('onsPay', '2026 NOV', '3.1', '2027-01-19') }, l = build(g, at('2027-01-19T07:05:00Z')).economicCalendar, u = gb('Unemployment Rate', '2027-01-19', l), p = gb('Average Earnings 3m/y', '2027-01-19', l);
+  a.deepEqual([u.actual, u.previous, u.covers], ['4.8%', '4.7%', 'September to November 2026']); a.deepEqual([p.actual, p.previous], ['3.1%', '3.3%']); const j = JSON.parse(S.onsSoon); j.breakdown.total++; j.got++; j.releases.push({ uri: '/releases/uklabourmarketfebruary2027', description: { title: 'UK Labour Market February 2027', release_date: '2027-02-16T07:00:00.000Z', finalised: true } }); a.equal(gb('Unemployment Rate', '2027-02-16', build({ ...S, onsSoon: JSON.stringify(j) }, at('2027-01-20T12:00:00Z')).economicCalendar).covers, 'October to December 2026');
+});
+ok('euro flash and final are kept apart, though they share one number', () => {
+  const flash = { ...S, esPrices: esPlus('esPrices', '2026-12', [3.5, 2.3], '2027-01-06T11:00:00+0100') }, l = build(flash, at('2027-01-06T10:01:00Z')).economicCalendar;
+  a.deepEqual([eu('CPI Flash Estimate y/y', '2027-01-06', l).actual, eu('Core CPI Flash Estimate y/y', '2027-01-06', l).actual, eu('CPI Flash Estimate y/y', '2027-01-06', l).previous], ['3.5%', '2.3%', '3.7%']);
+  a.equal(eu('CPI Flash Estimate y/y', '2027-01-06', build(flash, at('2027-01-06T09:59:00Z')).economicCalendar).actual, null);
+  a.equal(eu('CPI y/y, final count', '2027-01-19', build(flash, at('2027-01-19T10:05:00Z')).economicCalendar).actual, null, 'the flash number must not pose as the final one');
+  a.equal(eu('CPI y/y, final count', '2027-01-19', build({ ...S, esPrices: esPlus('esPrices', '2026-12', [3.6, 2.3], '2027-01-19T11:00:00+0100') }, at('2027-01-19T10:05:00Z')).economicCalendar).actual, '3.6%');
+});
+ok('London and Frankfurt times are right either side of the clock change', () => {
+  const z = (zone, d, t) => new Date(R.clock(zone, d, t)).toISOString().slice(11, 16); a.equal(z(E.LONDON, '2027-03-18', '12:00'), '12:00'); a.equal(z(E.LONDON, '2027-04-29', '12:00'), '11:00'); a.equal(z(E.FRANKFURT, '2027-03-18', '14:15'), '13:15'); a.equal(z(E.FRANKFURT, '2027-04-29', '14:15'), '12:15');
+  a.equal(eu('CPI Flash Estimate y/y', '2027-01-06').time, '2027-01-06 10:00:00');
+});
+ok('a different report with a similar name is not mixed in', () => {
+  const r = title => ({ uri: '/releases/x', description: { title, release_date: '2027-01-22T09:30:00.000Z', finalised: true } }), f = (...t) => E.onsDates(E.SOURCES.onsSoon.trim(JSON.stringify({ breakdown: { total: t.length }, releases: t.map(r) }))).map(x => [x.kind, x.per]);
+  a.deepEqual(f('UK trade, quarterly goods and services: July to September 2026', 'UK trade in services by partner country: July to September 2026', 'Public sector finances, UK: December 2026 time series'), []);
+  a.deepEqual(f('UK Labour Market February 2027', 'Retail Sales; Great Britain: December 2026', 'GDP first quarterly estimate, UK: October to December 2026'), [['uk labour market', '2027-02'], ['retail sales, great britain', '2026-12'], ['gdp first quarterly estimate, uk', '2026-Q4']]);
+  const off = r('UK Trade: November 2026'); off.description.cancelled = true; a.equal(E.onsDates(JSON.stringify({ breakdown: { total: 1 }, releases: [off] })).length, 0); a.throws(() => E.onsDates(JSON.stringify({ breakdown: { total: 200 }, releases: [r('UK Trade: November 2026')] })), /cut short/);
+});
+ok('the wrong series, a new shape or a renamed report is refused', () => {
+  a.throws(() => E.READ.onsCpiY(S.onsCore)); a.throws(() => E.READ.esGdp(JSON.stringify({ ...JSON.parse(S.esGdp), size: [1, 2, 1, 1, 1, 4] }))); a.throws(() => E.esCal(S.esCal.replace(/Flash estimate inflation euro area/g, 'Quick prices')), /flash/);
+});
+ok('keeping only the part we use changes nothing', () => ['onsSoon', 'onsPast', 'boe', 'boeRss', 'ecbCal', 'ecbList', 'esCal', 'onsCpiY', 'onsGdp1'].forEach(k => a.deepEqual(E.READ[k](E.SOURCES[k].trim(S[k])), E.READ[k](S[k]), k)));
+ok('one dead UK or euro source is named, and the rest still works', () => { const x = build({ ...S, boe: null, onsCpiY: '<html>', esCal: '[]' }, NOW); a.deepEqual(['Bank of England dates', 'UK inflation numbers', 'Euro area statistics dates'].filter(m => !x.missing.includes(m)), []); a.equal(gb('CPI y/y', '2027-01-20', x.economicCalendar).previous, null); a.equal(gb('Core CPI y/y', '2027-01-20', x.economicCalendar).previous, '2.8%'); a.ok(eu('ECB Interest Rate', '2027-02-04', x.economicCalendar)); });
+ok('German dates miss weekends and euro holidays, and warn before they run out', () => { const h = new Set(D.HOLIDAYS_EURO); ['ifo', 'zew', 'deCpi', 'deGdp', 'deOrders', 'deMake'].forEach(k => D.DAYS[k].forEach(d => a.ok(![0, 6].includes(new Date(d).getUTCDay()) && !h.has(d), k + d))); a.ok(build(S, at('2027-12-05T12:00:00Z')).missing.includes('German dates for 2028')); a.ok(!build(S, at('2027-11-20T12:00:00Z')).missing.some(x => /German/.test(x))); });
+
 /* ---------- the refresher, with a pretend clock and pretend internet ---------- */
 (async () => {
   const okA = async (name, f) => { await f(); n++; console.log('ok  ' + name); }, quiet = { warn() {} };
-  const key = u => Object.keys(SOURCES).find(k => u === (typeof SOURCES[k].url === 'function' ? SOURCES[k].url(NOW) : SOURCES[k].url)) || Object.keys(SAVED.links).find(k => SAVED.links[k] === u);
-  const world = (o = {}) => { const w = { t: NOW, raw: { ...S }, down: new Set(), hits: {}, kept: null, saves: 0, ...o }; w.get = async u => { const k = key(u); w.hits[k] = (w.hits[k] || 0) + 1; await new Promise(r => setImmediate(r)); if (w.down === 'all' || w.down.has(k)) throw new Error('offline'); return w.raw[k] == null ? { ok: false, status: 404 } : { ok: true, text: async () => w.raw[k] }; }; w.store = { load: async () => w.kept, save: async z => { w.saves++; w.kept = z; } }; w.start = () => createNews({ store: w.store, get: w.get, now: () => w.t, log: quiet }); w.news = w.start(); return w; };
+  const plain = u => String(u).replace(/\d{4}-\d\d-\d\d/g, 'DAY'), key = (u, t = NOW) => Object.keys(SOURCES).find(k => plain(u) === plain(typeof SOURCES[k].url === 'function' ? SOURCES[k].url(t) : SOURCES[k].url)) || Object.keys(SAVED.links).find(k => SAVED.links[k] === u);
+  const world = (o = {}) => { const w = { t: NOW, raw: { ...S }, down: new Set(), hits: {}, kept: null, saves: 0, ...o }; w.get = async u => { const k = key(u, w.t); w.hits[k] = (w.hits[k] || 0) + 1; await new Promise(r => setImmediate(r)); if (w.down === 'all' || w.down.has(k)) throw new Error('offline'); return w.raw[k] == null ? { ok: false, status: 404 } : { ok: true, text: async () => w.raw[k] }; }; w.store = { load: async () => w.kept, save: async z => { w.saves++; w.kept = z; } }; w.start = () => createNews({ store: w.store, get: w.get, now: () => w.t, log: quiet }); w.news = w.start(); return w; };
   const find = (l, name, day) => row(name, day, l.economicCalendar), settle = () => new Promise(r => setTimeout(r, 15));
 
   await okA('a hundred visitors at once make one round of requests', async () => { const w = world(); const l = await Promise.all(Array.from({ length: 100 }, () => w.news.read())); a.ok(l.every(x => x.economicCalendar.length === rows.length)); a.ok(Object.values(w.hits).every(x => x === 1), JSON.stringify(w.hits)); });
@@ -57,6 +117,18 @@ ok('hand-copied dates warn before they run out', () => { const m = d => build(S,
     for (let i = 0; i < 40; i++) { w.t += MIN; if (i === 14) w.raw.censusRss = S.censusRss.replace(/The advance international trade deficit in goods increased to \$149\.5 billion in October from \$135\.1 billion in September/, 'The advance international trade deficit in goods decreased to $140.2 billion in November from $149.9 billion in October').replace(/October 2026: 10\.7° % Change<br>September 2026: 2\.2°/, 'November 2026: -6.5° % Change<br>October 2026 (r): 10.9°').replace(/(adv_intl_trade<\/guid>\s*<pubDate>)[^<]+/, '$1Mon, 28 Dec 2026 08:30:00 -0500').replace(/October 2026: \+0\.9 % Change in Inventories<br>September 2026 \(r\): \+0\.8/, 'November 2026: +0.4 % Change in Inventories<br>October 2026 (r): +0.9').replace(/(adv_mwts<\/guid>\s*<pubDate>)[^<]+/, '$1Mon, 28 Dec 2026 08:30:00 -0500'); seen.push([find(await w.news.read(), 'Goods Trade Balance', '2026-12-28').actual, w.hits.censusRss]); }
     a.equal(seen[13][0], null); a.equal(seen[14][0], '-140.2B'); a.ok(seen[14][1] >= 5 && seen[14][1] <= 8, 'asked each minute: ' + seen[14][1]); a.equal(seen[25][1], seen[15][1], 'then stopped'); a.equal(w.hits.bls, 1, 'and left the others alone');
   });
+  await okA('UK release day: asks for the four inflation numbers each minute, then stops', async () => {
+    const w = world({ t: at('2027-01-20T06:58:00Z') }); await w.news.read(); const before = w.hits.onsCpiY;
+    for (let i = 0; i < 40; i++) { w.t += MIN; if (i === 8) ['onsCpiY', 'onsCpiM', 'onsCore', 'onsServ'].forEach(k => { w.raw[k] = plus(k, '2026 DEC', '3.4', '2027-01-20'); }); await w.news.read(); }
+    const l = await w.news.read(); a.equal(row('CPI y/y', '2027-01-20', l.economicCalendar, 'GBP').actual, '3.4%'); a.ok(w.hits.onsCpiY - before >= 6 && w.hits.onsCpiY - before <= 9, 'asked ' + (w.hits.onsCpiY - before)); a.ok(w.hits.esGdp <= 2 && w.hits.boeRss <= 2, 'left the others alone');
+  });
+  await okA('an ECB decision is read from its own page, once', async () => {
+    const link = '/press/pr/date/2027/html/ecb.mp270204~abcdef0123.en.html', w = world({ t: at('2027-02-04T13:10:00Z') }), was = w.get; w.raw.ecbList = null; let asked = 0;      // in January the new year's page does not exist yet
+    a.equal(row('ECB Interest Rate', '2027-02-04', (await w.news.read()).economicCalendar, 'EUR').previous, '2.75%'); w.raw.ecbList = `<dt isoDate="2027-02-04"><a href="${link}">`; const get = async u => { if (u.endsWith(link)) { asked++; return { ok: true, text: async () => HTML('the interest rates on the deposit facility, the main refinancing operations and the marginal lending facility will be decreased to 2.50%, 2.65% and 2.90% respectively') }; } return was(u); };
+    const news = createNews({ store: w.store, get, now: () => w.t, log: quiet }); w.t = at('2027-02-04T13:16:00Z'); let l; for (let i = 0; i < 5; i++) { l = await news.read(); w.t += MIN; }
+    const e = row('ECB Interest Rate', '2027-02-04', l.economicCalendar, 'EUR'); a.deepEqual([e.actual, e.previous, asked], ['2.50%', '2.75%', 1]);
+  });
+  await okA('never more than three requests at once to one publisher', async () => { const w = world(), was = w.get; let top = 0; const on = {}; const get = async u => { const h = new URL(u).host; on[h] = (on[h] || 0) + 1; top = Math.max(top, on[h]); try { return await was(u); } finally { on[h]--; } }; await createNews({ store: { load: async () => null, save: async () => {} }, get, now: () => w.t, log: quiet }).read(); a.equal(top, 3); });
   await okA('never more than 20 asks a day to the jobs and prices office', async () => { const w = world({ t: at('2027-01-08T13:00:00Z') }); for (let i = 0; i < 600; i++) { await w.news.read(); w.t += MIN; } a.ok(w.hits.bls <= 20 && w.hits.bls >= 10, 'asked ' + w.hits.bls); });
   await okA('a broken or odd page never replaces a good copy, and is named if it goes on', async () => {
     const w = world(); await w.news.read(); w.raw.bls = JSON.stringify({ status: 'REQUEST_NOT_PROCESSED', message: ['daily threshold'] }); w.raw.censusRss = '<html>Maintenance</html>'; w.down.add('fomc'); w.t += 7 * HOUR; let l = await w.news.read();

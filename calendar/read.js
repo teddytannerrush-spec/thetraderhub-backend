@@ -4,16 +4,17 @@
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const p2 = n => String(n).padStart(2, '0');
 const monthNo = w => MONTHS.findIndex(m => m.slice(0, 3).toLowerCase() === String(w).slice(0, 3).toLowerCase()) + 1;
-/* New York clock time to a real moment, summer time included. */
-const ny = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
-const known = new Map();
-function newYork(day, time) {
-  const id = day + time, had = known.get(id); if (had !== undefined) return had;
+/* A city's clock time to a real moment, summer time included. */
+const clocks = {}, known = new Map();
+function clock(zone, day, time) {
+  const ny = clocks[zone] = clocks[zone] || new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+  const id = zone + day + time, had = known.get(id); if (had !== undefined) return had;
   const want = Date.parse(`${day}T${time}:00Z`); let t = want;
   for (let i = 0; i < 2; i++) { const o = {}; ny.formatToParts(t).forEach(x => { o[x.type] = +x.value; }); t += want - Date.UTC(o.year, o.month - 1, o.day, o.hour, o.minute); }
   if (known.size > 8000) known.clear();
   known.set(id, t); return t;
 }
+const newYork = (day, time) => clock('America/New_York', day, time);
 const clock24 = s => { const m = /^(\d{1,2}):(\d{2})\s*([ap])\.?m/i.exec(String(s).trim()); return m ? p2(+m[1] % 12 + (m[3].toLowerCase() === 'p' ? 12 : 0)) + ':' + m[2] : null; };
 /* A period is '2026-11' or '2026-Q4'. */
 function period(s) {
@@ -99,4 +100,4 @@ function fedRate(html) {
 function nextMichigan(html) { const m = /Next data release: \w+, ([A-Z][a-z]+) (\d{1,2}), (\d{4}) for .{3,60}? at (\d{1,2})(?::(\d\d))? ?([ap])m ET/i.exec(text(html)); return m && monthNo(m[1]) ? newYork(`${m[3]}-${p2(monthNo(m[1]))}-${p2(m[2])}`, clock24(`${m[4]}:${m[5] || '00'} ${m[6]}m`)) : null; }
 /* This one leaves out the year, so it is the first such date from last week onwards. */
 function nextConfidence(html, now) { const m = /The next release is (\w+), ([A-Z][a-z]+) (\d{1,2})(?:st|nd|rd|th)? at (\d{1,2})(?::(\d\d))? ?([AP])M ET/i.exec(text(html)); if (!m || !monthNo(m[2])) return null; const y = new Date(now).getUTCFullYear(); for (const k of [y, y + 1]) { const d = `${k}-${p2(monthNo(m[2]))}-${p2(m[3])}`, t = newYork(d, clock24(`${m[4]}:${m[5] || '00'} ${m[6]}M`)); if (t > now - 7 * 864e5) return new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'America/New_York' }).format(t) === m[1] ? t : null; } return null; }
-module.exports = { nextMichigan, nextConfidence, newYork, clock24, period, back, periodName, text, fixed, bls, change, rise, level, censusDates, censusNumbers, items, beaDates, beaNumbers, pceTable, fomcDays, fedEvents, fedRate };
+module.exports = { clock, monthNo, nextMichigan, nextConfidence, newYork, clock24, period, back, periodName, text, fixed, bls, change, rise, level, censusDates, censusNumbers, items, beaDates, beaNumbers, pceTable, fomcDays, fedEvents, fedRate };

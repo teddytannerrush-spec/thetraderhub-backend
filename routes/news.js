@@ -1,6 +1,6 @@
 const express = require('express');
 
-/* GET /api/news — US economic news from the people who publish it (see calendar/). Public, read-only, no user data. */
+/* GET /api/news — US, UK and euro area economic news from the people who publish it (see calendar/). Public, read-only, no user data. */
 function createNewsRouter({ news }) {
   const router = express.Router();
   router.get('/', async (req, res) => {
