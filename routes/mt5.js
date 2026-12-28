@@ -76,6 +76,12 @@ function summarise(a) {
 function positions(deals, accounts) {
   const byAcc = new Map(accounts.map(a => [a.id, a]));
   const groups = new Map();
+  // The balance just before each deal: the running total of everything earlier, deposits included.
+  const before = new Map(), running = new Map();
+  for (const d of [...deals].sort((a, b) => a.time - b.time || a.ticket - b.ticket)) {
+    const b = running.get(d.accountId) || 0;
+    before.set(d, Math.round(b * 100) / 100); running.set(d.accountId, b + amountOf(d));
+  }
   for (const d of deals) {
     if (d.position === 0 || (d.type !== DEAL_BUY && d.type !== DEAL_SELL)) continue;   // balance operations are not trades
     const k = d.accountId + ':' + d.position;
@@ -93,11 +99,16 @@ function positions(deals, accounts) {
     const avg = list => list.reduce((s, d) => s + d.price * d.volume, 0) / list.reduce((s, d) => s + d.volume, 0);
     const acc = byAcc.get(ds[0].accountId) || {};
     const sl = (ins.find(d => d.sl > 0) || {}).sl || null;
+    // MT5 writes the stop as it stood at closing on each exit. With several exits, keep the one furthest from the entry.
+    const long = ins[0].type === DEAL_BUY, ends = outs.map(d => d.sl).filter(x => x > 0);
+    const stopEnd = ends.length ? Math[long ? 'min' : 'max'](...ends) : null;
     out.push({
       id: k, accountId: ds[0].accountId, login: ds[0].login, mode: acc.mode || null, currency: acc.currency || null,
       symbol: ins[0].symbol, side: ins[0].type === DEAL_BUY ? 'long' : 'short',
       openTime: ins[0].time, closeTime: outs[outs.length - 1].time, volume: Math.round(vIn * 100) / 100,
       entry: avg(ins), exit: avg(outs), stop: sl, reversed,
+      stopEnd, opens: ins.length, balanceBefore: before.get(ins[0]),
+      gross: Math.round(outs.reduce((s, d) => s + d.profit, 0) * 100) / 100,          // price movement only, no fees
       profit: Math.round(ds.reduce((s, d) => s + amountOf(d), 0) * 100) / 100,
     });
   }

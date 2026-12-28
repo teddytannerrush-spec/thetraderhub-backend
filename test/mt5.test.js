@@ -73,6 +73,17 @@ const srv = app.listen(0, async () => {
   check('eurusd short without a stop: stop is null', () => { assert.strictEqual(eur.side, 'short'); assert.strictEqual(eur.stop, null); assert.strictEqual(eur.profit, -306.5); });
 
   const keyB = (await call('POST', '/key', { uid: 'bob' })).body.key;
+  check('balance before each trade', () => { assert.strictEqual(gold.balanceBefore, 10000); assert.strictEqual(eur.balanceBefore, 10193); });
+  check('price-only profit leaves fees out', () => { assert.strictEqual(gold.gross, 200); assert.strictEqual(eur.gross, -300); });
+  check('no stop on the exit is null, not zero', () => { assert.strictEqual(gold.stopEnd, null); assert.strictEqual(gold.opens, 1); });
+  {
+    const { positions } = require('../routes/mt5'), acc = [{ id: 'a', mode: 'demo', currency: 'GBP' }], P = (...ds) => positions(ds.map(d => ({ ...d, accountId: 'a' })), acc)[0];
+    const i = D({ ticket: 10, position: 9, time: t0, type: 0, entry: 0, symbol: 'XAUUSD', volume: 1, price: 4000, sl: 3990 }), o = (ticket, volume, sl) => D({ ticket, position: 9, time: t0 + ticket, type: 1, entry: 1, symbol: 'XAUUSD', volume, price: 4001, sl });
+    check('stop at closing is passed on', () => assert.strictEqual(P(i, o(11, 1, 3980)).stopEnd, 3980));
+    check('several exits on a buy: the lowest stop', () => assert.strictEqual(P(i, o(11, 0.5, 3985), o(12, 0.5, 4000)).stopEnd, 3985));
+    check('several exits on a sell: the highest stop', () => assert.strictEqual(P({ ...i, type: 1, sl: 4010 }, { ...o(11, 0.5, 4020), type: 0 }, { ...o(12, 0.5, 4000), type: 0 }).stopEnd, 4020));
+    check('a missing stop on one exit is ignored', () => assert.strictEqual(P(i, o(11, 0.5, 0), o(12, 0.5, 3995)).stopEnd, 3995));
+  }
   r = await call('GET', '/positions', { uid: 'bob' });
   check("bob cannot see alice's trades", () => { assert.strictEqual(r.body.positions.length, 0); assert.strictEqual(r.body.accounts.length, 0); });
   r = await ingest(keyB, { account: acct(10193), deals: [deposit] });
