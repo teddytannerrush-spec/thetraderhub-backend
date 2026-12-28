@@ -12,6 +12,8 @@ const socialRoutes = require('./routes/social');
 const calendarRoutes = require('./routes/calendar');
 const { createMt5Router } = require('./routes/mt5');
 const mt5Store = require('./utils/mt5Store');
+const { createRecorder } = require('./routes/recorder');
+const recorderStore = require('./utils/recorderStore');
 const { requireAuth } = require('./middleware/auth');
 const firebase = require('./utils/firebase');
 
@@ -71,6 +73,8 @@ app.use('/api/charts', chartsRoutes);
 app.use('/api/social', socialRoutes);
 app.use('/api/economic-calendar', calendarRoutes);
 app.use('/api/mt5', createMt5Router({ store: mt5Store.firestore(), requireAuth }));
+const recorder = createRecorder({ store: recorderStore.firestore() });
+app.use('/api/recorder', recorder.router);
 
 // Health check endpoint for sanity monitoring
 app.get('/health', (req, res) => {
@@ -99,6 +103,9 @@ app.use((err, req, res, next) => {
 if (typeof socialRoutes.initSocial === 'function') {
   socialRoutes.initSocial(io);
 }
+
+// Group recorder: check every few minutes that no post has gone missing
+recorder.start();
 
 // Start HTTP and WebSocket server listening
 server.listen(PORT, () => {
