@@ -213,7 +213,9 @@ function createRecorder({ store, token = process.env.TELEGRAM_BOT_TOKEN, url = p
     res.json({ ok: true });
   }));
 
-  return { router, watch, start() { if (token) setInterval(() => watch().catch(e => say('Check failed: ' + e.message)), 300000).unref(); say(token ? 'Ready.' : 'No TELEGRAM_BOT_TOKEN set, so it is off.'); } };
+  /* For other parts of the site that need to reach the owner. True once Telegram has taken it. */
+  const alert = async text => (token ? tell(await store.state(), text) : false);
+  return { router, watch, alert, start() { if (token) setInterval(() => watch().catch(e => say('Check failed: ' + e.message)), 300000).unref(); say(token ? 'Ready.' : 'No TELEGRAM_BOT_TOKEN set, so it is off.'); } };
 }
 
 module.exports = { createRecorder, keyFor, markSeen };

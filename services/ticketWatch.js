@@ -13,6 +13,7 @@ const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
 const KIND = { broken: n => many(n, 'person says something is broken', 'people say something is broken'), idea: n => many(n, 'person has an idea', 'people have an idea'), stuck: n => many(n, 'person needs help', 'people need help') };
 
 function createTicketWatch({ db, tell, requireAuth, now = Date.now, site = 'https://thetraderhub.web.app', every = 5 * MIN, settle = 1500 }) {
+  if (typeof tell !== 'function') throw new Error('ticketWatch needs a way to tell the owner');
   const say = m => console.log('[Ticket watch] ' + m);
   let running = null, again = false, timer = null;
 
