@@ -14,6 +14,7 @@ const { createMt5Router } = require('./routes/mt5');
 const mt5Store = require('./utils/mt5Store');
 const { createRecorder } = require('./routes/recorder');
 const recorderStore = require('./utils/recorderStore');
+const { createTicketWatch } = require('./services/ticketWatch');
 const { createNewsRouter } = require('./routes/news');
 const { createNews, firestoreStore } = require('./calendar/refresh');
 const { requireAuth } = require('./middleware/auth');
@@ -78,6 +79,8 @@ app.use('/api/news', createNewsRouter({ news: createNews({ store: firestoreStore
 app.use('/api/mt5', createMt5Router({ store: mt5Store.firestore(), requireAuth }));
 const recorder = createRecorder({ store: recorderStore.firestore() });
 app.use('/api/recorder', recorder.router);
+const ticketWatch = createTicketWatch({ db: firebase.getDb, tell: recorder.alert, requireAuth });
+app.use('/api/tickets', ticketWatch.router);
 
 // Health check endpoint for sanity monitoring
 app.get('/health', (req, res) => {
@@ -109,6 +112,8 @@ if (typeof socialRoutes.initSocial === 'function') {
 
 // Group recorder: check every few minutes that no post has gone missing
 recorder.start();
+// Tickets: tell the owner when someone is waiting for an answer
+ticketWatch.start();
 
 // Start HTTP and WebSocket server listening
 server.listen(PORT, () => {
